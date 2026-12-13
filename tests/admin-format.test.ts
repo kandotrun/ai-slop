@@ -4,6 +4,9 @@ import {
   authLabel,
   expiryLabel,
   formatBytes,
+  formatDate,
+  formatDateTime,
+  formatJapanDateTime,
   formatNumber,
   formatRelative,
   previewDisplayHost,
@@ -36,6 +39,14 @@ function site(overrides: Partial<SiteSummary> = {}): SiteSummary {
 }
 
 describe("admin formatting helpers", () => {
+  it("shows a placeholder when a dashboard timestamp cannot be parsed", () => {
+    for (const format of [formatDate, formatDateTime, formatJapanDateTime, formatRelative]) {
+      expect(format("invalid-date")).toBe("—");
+    }
+    expect(expiryLabel(site({ expiresAt: "invalid-date" }))).toBe("—");
+    expect(expiryLabel(site({ expiresAt: null }))).toBe("無期限");
+  });
+
   it("labels site status and expiry from publish state", () => {
     vi.setSystemTime(new Date("2026-06-20T00:00:00.000Z"));
 

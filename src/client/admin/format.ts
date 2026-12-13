@@ -23,18 +23,22 @@ export function formatBytes(value: number): string {
   return `${(value / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function formatDateTime(value: string | null): string {
+function formatTimestamp(value: string | null, formatter: Intl.DateTimeFormat): string {
   if (!value) return "—";
-  return SHORT_DATE_TIME_FORMATTER.format(new Date(value));
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? formatter.format(timestamp) : "—";
+}
+
+export function formatDateTime(value: string | null): string {
+  return formatTimestamp(value, SHORT_DATE_TIME_FORMATTER);
 }
 
 export function formatDate(value: string | null): string {
-  if (!value) return "—";
-  return SHORT_DATE_FORMATTER.format(new Date(value));
+  return formatTimestamp(value, SHORT_DATE_FORMATTER);
 }
 
 export function formatJapanDateTime(value: string): string {
-  return JAPAN_DATE_TIME_FORMATTER.format(new Date(value));
+  return formatTimestamp(value, JAPAN_DATE_TIME_FORMATTER);
 }
 
 export function formatRelative(value: string | null): string {
@@ -99,6 +103,7 @@ export function expiryLabel(site: SiteSummary): string {
   if (site.status === "deleted") return "削除済み";
   if (!site.expiresAt) return "無期限";
   const diffMs = new Date(site.expiresAt).getTime() - Date.now();
+  if (!Number.isFinite(diffMs)) return "—";
   if (diffMs <= 0) return "期限切れ";
   const days = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
   return `残り${days}日`;

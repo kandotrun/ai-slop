@@ -59,6 +59,8 @@ giga-site.com/app
 
 ## Local setup
 
+Node.js 22系は22.19.0以降を使ってください。24系と26.0.0以降にも対応しています。
+
 ```bash
 npm ci
 cp wrangler.example.jsonc wrangler.jsonc
