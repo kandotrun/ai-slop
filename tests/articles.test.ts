@@ -344,22 +344,26 @@ describe("article dataset integrity", () => {
     for (const slug of slugs) expect(slug).toMatch(/^[a-z0-9-]+$/);
   });
 
-  it("keeps every article long-form with sections, faqs, and resolvable related links", () => {
-    const slugSet = new Set(ARTICLES.map((a) => a.slug));
-    for (const article of ARTICLES) {
-      expect(article.sections.length).toBeGreaterThanOrEqual(4);
-      expect(article.faqs.length).toBeGreaterThanOrEqual(3);
-      const computedRelated = getRelatedArticles(article);
-      expect(computedRelated.length).toBeGreaterThanOrEqual(2);
-      for (const related of computedRelated) {
-        expect(slugSet.has(related.slug)).toBe(true);
-        expect(related.slug).not.toBe(article.slug);
+  const slugSet = new Set(ARTICLES.map((article) => article.slug));
+  const batchSize = 100;
+  for (let start = 0; start < ARTICLES.length; start += batchSize) {
+    const end = Math.min(start + batchSize, ARTICLES.length);
+    it(`checks sections, FAQs and related links for articles ${start + 1}–${end}`, () => {
+      for (const article of ARTICLES.slice(start, end)) {
+        expect(article.sections.length).toBeGreaterThanOrEqual(4);
+        expect(article.faqs.length).toBeGreaterThanOrEqual(3);
+        const computedRelated = getRelatedArticles(article);
+        expect(computedRelated.length).toBeGreaterThanOrEqual(2);
+        for (const related of computedRelated) {
+          expect(slugSet.has(related.slug)).toBe(true);
+          expect(related.slug).not.toBe(article.slug);
+        }
+        for (const section of article.sections) {
+          if (section.ordered) expect((section.bullets?.length ?? 0)).toBeGreaterThan(0);
+        }
       }
-      for (const section of article.sections) {
-        if (section.ordered) expect((section.bullets?.length ?? 0)).toBeGreaterThan(0);
-      }
-    }
-  });
+    });
+  }
 
   it("spec: 記事データのギガサイト便説明は現行の無料/Proプランに揃える", () => {
     const collectStrings = (value: unknown, output: string[] = []): string[] => {
