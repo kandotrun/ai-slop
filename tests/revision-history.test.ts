@@ -140,6 +140,25 @@ describe("revision history (issue #137)", () => {
     expect(body.revisions.find((r) => r.id === "rev2")).toMatchObject({ generation: 2, isCurrent: true });
   });
 
+  it("keeps history readable when older warnings are malformed and filters non-text entries", async () => {
+    const env = makeEnv([], {
+      revisions: [
+        revisionRow({ id: "rev2", created_at: "2026-06-20T00:00:00.000Z", warnings_json: JSON.stringify(["first", null, {}, "last"]) }),
+        revisionRow({ id: "rev1", warnings_json: "[" })
+      ]
+    });
+
+    const res = await app().fetch(get("/api/sites/s1/revisions"), env);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      revisions: [
+        { id: "rev2", isCurrent: true, warnings: ["first", "last"] },
+        { id: "rev1", isCurrent: false, warnings: [] }
+      ]
+    });
+  });
+
   it("restores a past generation as a new revision reusing its files, leaving URL/auth/expiry intact", async () => {
     const captured: Captured[] = [];
     const env = makeEnv(captured);
