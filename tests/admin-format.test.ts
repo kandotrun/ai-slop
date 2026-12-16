@@ -62,6 +62,21 @@ describe("admin formatting helpers", () => {
     expect(expiryLabel(site({ expiresAt: "2026-06-19T23:59:59.000Z" }))).toBe("期限切れ");
   });
 
+  it("switches both dashboard labels at the exact expiry instant", () => {
+    const published = site({ expiresAt: "2026-06-27T00:00:00.000Z" });
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-06-26T23:59:59.999Z"));
+      expect(statusLabel(published)).toBe("公開中");
+      expect(expiryLabel(published)).toBe("残り1日");
+      vi.advanceTimersByTime(1);
+      expect(statusLabel(published)).toBe("期限切れ");
+      expect(expiryLabel(published)).toBe("期限切れ");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("formats auth, tool, number, byte, and relative labels", () => {
     vi.setSystemTime(new Date("2026-06-20T12:00:00.000Z"));
 
