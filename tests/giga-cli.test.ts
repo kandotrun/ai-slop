@@ -93,6 +93,9 @@ describe("giga CLI publish", () => {
 
     await expect(buildPublishBundle(root, {})).rejects.toThrow("entry_file_missing");
     await expect(buildPublishBundle(root, { entryPath: "public/home.html" })).resolves.toMatchObject({ entryPath: "public/home.html" });
+    await expect(buildPublishBundle(root, { entryPath: "./public/./home.html" })).resolves.toMatchObject({ entryPath: "public/home.html" });
+    await expect(buildPublishBundle(root, { entryPath: "." })).rejects.toThrow("invalid_entry_path");
+    await expect(buildPublishBundle(root, { entryPath: "./../public/home.html" })).rejects.toThrow("invalid_entry_path");
   });
 
   it("parses token, host, entry, json, and dry-run publish arguments", () => {
