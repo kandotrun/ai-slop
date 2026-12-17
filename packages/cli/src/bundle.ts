@@ -50,11 +50,14 @@ function contentTypeForPath(filePath: string): string {
 }
 
 function normalizeBundlePath(value: string): string | null {
-  const normalized = value.replaceAll("\\", "/").split("/").filter(Boolean).join("/");
-  if (!normalized || normalized.startsWith("/") || normalized.includes("../") || normalized === ".." || normalized.split("/").includes("..")) {
+  const parts = value
+    .replaceAll("\\", "/")
+    .split("/")
+    .filter((part) => part !== "" && part !== ".");
+  if (parts.length === 0 || parts.includes("..")) {
     return null;
   }
-  return normalized;
+  return parts.join("/");
 }
 
 function shouldIgnore(relativePath: string): boolean {
