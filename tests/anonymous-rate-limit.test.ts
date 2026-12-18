@@ -41,6 +41,19 @@ function fakeRateLimitDb() {
 }
 
 describe("anonymous publish attempt rate limiter", () => {
+  it("keeps the daily cap across UTC hours and resets both caps at New Year", async () => {
+    const { db } = fakeRateLimitDb();
+    const reserve = (time: string, ip = "a") =>
+      reserveAnonymousPublishAttempt(db, ip, new Date(time), { hour: 1, day: 2 });
+
+    expect(await reserve("2026-12-31T21:59:59.999Z")).toBe(true);
+    expect(await reserve("2026-12-31T22:00:00.000Z")).toBe(true);
+    expect(await reserve("2026-12-31T23:59:59.999Z")).toBe(false);
+    expect(await reserve("2026-12-31T23:59:59.999Z", "b")).toBe(true);
+    expect(await reserve("2027-01-01T00:00:00.000Z")).toBe(true);
+    expect(await reserve("2027-01-01T00:00:00.001Z")).toBe(false);
+  });
+
   it("atomically caps anonymous publish attempts before expensive upload validation", async () => {
     const { db, executed } = fakeRateLimitDb();
     const now = new Date("2026-06-21T10:05:00.000Z");
