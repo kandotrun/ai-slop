@@ -134,7 +134,8 @@ export function slugify(value: string): string {
     .replace(/\.[^.]+$/, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
+    .slice(0, 40)
+    .replace(/-$/, "");
 }
 
 const SUBDOMAIN_ADJECTIVES = [

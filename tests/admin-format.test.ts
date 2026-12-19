@@ -102,6 +102,7 @@ describe("admin formatting helpers", () => {
     expect(rootHostFromOrigin("https://giga-site.com/app/")).toBe("giga-site.com");
     expect(rootHostFromOrigin("giga-site.com///")).toBe("giga-site.com");
     expect(slugify("My Cool Site.HTML")).toBe("my-cool-site");
+    expect(slugify("a".repeat(39) + " site.html")).toBe("a".repeat(39));
     expect(slugify("A".repeat(80))).toHaveLength(40);
   });
 });
