@@ -42,6 +42,7 @@ interface AuthenticatedConfig {
 }
 
 const DEFAULT_HOST = "https://giga-site.com";
+const SESSION_COOKIE_PREFIX = "giga_site_session=";
 const TOKEN_PATTERN = /gut_[A-Za-z0-9_-]+/g;
 const SESSION_PATTERN = /giga_site_session=[^;\s"']+/g;
 
@@ -251,14 +252,30 @@ function outputSuccess(body: UploadSuccessBody, json: boolean, io: CliIo): void 
   }
 }
 
-function setCookieHeader(response: Response): string | null {
-  return response.headers.get("set-cookie") ?? response.headers.get("Set-Cookie");
+function splitCombinedSetCookie(header: string): string[] {
+  return header.split(/,\s*(?=[^;,\s]+=)/);
 }
 
-function sessionCookieFromSetCookie(value: string | null): string | null {
-  if (!value) return null;
-  const cookie = value.split(";", 1)[0]?.trim();
-  return cookie?.startsWith("giga_site_session=") ? cookie : null;
+function setCookieHeaders(response: Response): string[] {
+  const getSetCookie = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+  if (typeof getSetCookie === "function") {
+    const values = getSetCookie.call(response.headers);
+    if (values.length > 0) {
+      return values.flatMap(splitCombinedSetCookie);
+    }
+  }
+  const combined = response.headers.get("set-cookie") ?? response.headers.get("Set-Cookie");
+  return combined ? splitCombinedSetCookie(combined) : [];
+}
+
+function sessionCookieFromResponse(response: Response): string | null {
+  let sessionCookie: string | null = null;
+  for (const header of setCookieHeaders(response)) {
+    const cookie = header.split(";", 1)[0]?.trim() ?? "";
+    if (!cookie.startsWith(SESSION_COOKIE_PREFIX)) continue;
+    sessionCookie = cookie.slice(SESSION_COOKIE_PREFIX.length).trim().length > 0 ? cookie : null;
+  }
+  return sessionCookie;
 }
 
 async function requestJson(host: string, spec: RequestSpec, cookie?: string): Promise<{ ok: true; body: unknown; status: number } | { ok: false; body: unknown; status: number }> {
@@ -352,7 +369,7 @@ async function runLogin(argv: string[], io: CliIo): Promise<number> {
     io.stderr(redactSecrets(`Login failed (${response.status}): ${typeof body === "string" ? body : JSON.stringify(body)}`));
     return 2;
   }
-  const cookie = sessionCookieFromSetCookie(setCookieHeader(response));
+  const cookie = sessionCookieFromResponse(response);
   if (!cookie) {
     io.stderr("Login failed: session cookie missing");
     return 2;
