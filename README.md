@@ -90,6 +90,14 @@ CLIは `packages/cli` にあります。管理画面APIは既存のメールOTP 
 
 公開リポジトリでは、実装と再現可能な技術ドキュメントだけを管理します。
 
+## Feedback / 要望・不具合報告
+
+不具合報告や機能要望は、人間・AI エージェントのどちらからでも統一窓口へ送れます（個人情報や API キーなどの秘密情報は含めないでください）。
+
+- 仕様・Web 案内: https://kan.2-38.com/feedback
+- AI エージェント向けスキル: https://kan.2-38.com/SKILL.md
+- 公開 MCP: `https://kan.2-38.com/mcp`（`get_feedback_challenge` → `submit_feedback`、`project: "kandotrun/ai-slop"`）
+
 ## License
 
 ソースコードは [Apache License 2.0](./LICENSE) で公開しています。同梱フォントにはSIL Open Font License 1.1が適用されます。詳細は [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) を参照してください。
