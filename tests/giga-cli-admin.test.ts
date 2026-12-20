@@ -89,6 +89,64 @@ describe("giga admin CLI", () => {
     expect(stderr.join("\n")).not.toContain(cookie);
   });
 
+  it("extracts the session cookie when verify-code returns multiple Set-Cookie headers or rejects empty session cookies", async () => {
+    roots.push(await tempConfigHome());
+    const multiCookie = `${sessionCookie()}Multi`;
+    const combinedCookie = `${sessionCookie()}Combined`;
+    let mode: "multi" | "combined" | "empty" = "multi";
+    mockFetch(() => {
+      if (mode === "multi") {
+        const headers = new Headers({ "Content-Type": "application/json" });
+        headers.append("Set-Cookie", "__cf_bm=edge_token; Expires=Wed, 20 Dec 2026 00:00:00 GMT; Path=/; HttpOnly");
+        headers.append("Set-Cookie", "giga_site_session=; Path=/; Max-Age=0");
+        headers.append("Set-Cookie", `${multiCookie}; Path=/; HttpOnly; SameSite=Lax; Secure`);
+        headers.append("Set-Cookie", "theme=light; Path=/");
+        return new Response(JSON.stringify({ user: { email: "kan@example.com" } }), { status: 200, headers });
+      }
+      if (mode === "combined") {
+        return new Response(JSON.stringify({ user: { email: "kan@example.com" } }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Set-Cookie": `__cf_bm=edge_token; Expires=Wed, 20 Dec 2026 00:00:00 GMT; Path=/, ${combinedCookie}; Path=/; HttpOnly`
+          }
+        });
+      }
+      return new Response(JSON.stringify({ user: { email: "kan@example.com" } }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Set-Cookie": "giga_site_session=; Path=/; Max-Age=0"
+        }
+      });
+    });
+
+    const multiCode = await runGigaCli(
+      ["login", "--email", "kan@example.com", "--challenge-id", "ch_1", "--code", "123456", "--host", "https://giga-site.test"],
+      { stdout: () => undefined, stderr: () => undefined }
+    );
+    expect(multiCode).toBe(0);
+    expect((await loadConfig())?.sessionCookie).toBe(multiCookie);
+
+    mode = "combined";
+    const combinedCode = await runGigaCli(
+      ["login", "--email", "kan@example.com", "--challenge-id", "ch_2", "--code", "123456", "--host", "https://giga-site.test"],
+      { stdout: () => undefined, stderr: () => undefined }
+    );
+    expect(combinedCode).toBe(0);
+    expect((await loadConfig())?.sessionCookie).toBe(combinedCookie);
+
+    mode = "empty";
+    const stderr: string[] = [];
+    const emptyCode = await runGigaCli(
+      ["login", "--email", "kan@example.com", "--challenge-id", "ch_3", "--code", "123456", "--host", "https://giga-site.test"],
+      { stdout: () => undefined, stderr: (line) => stderr.push(line) }
+    );
+    expect(emptyCode).toBe(2);
+    expect(stderr.join("\n")).toContain("session cookie missing");
+    expect((await loadConfig())?.sessionCookie).toBe(combinedCookie);
+  });
+
   it("sends stored session cookies and Origin for authenticated state-changing requests", async () => {
     roots.push(await tempConfigHome());
     await writeSession();
