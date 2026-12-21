@@ -128,16 +128,21 @@ describe("giga admin CLI", () => {
     expect(afterVerify?.sessionCookie).toBe(nextCookie);
     expect(afterVerify?.user).toEqual({ email: "next@example.com" });
     expect(afterVerify?.pendingLogin).toBeUndefined();
+  });
 
-    // Corrupted config.json (SyntaxError) must not block recovering via a fresh login request
+  it("recovers from malformed config.json when requesting a new login code", async () => {
+    roots.push(await tempConfigHome());
     await writeFile(configPath(), "{not-valid-json", { mode: 0o600 });
+    mockFetch(() => Response.json({ challengeId: "challenge_recover", expiresAt: "2026-07-01T00:10:00.000Z", email: "recover@example.com" }));
+
     const recoverCode = await runGigaCli(
-      ["login", "--email", "next@example.com", "--host", "https://giga-site.test"],
+      ["login", "--email", "recover@example.com", "--host", "https://giga-site.test"],
       { stdout: () => undefined, stderr: () => undefined }
     );
+
     expect(recoverCode).toBe(0);
     const recovered = await loadConfig();
-    expect(recovered?.pendingLogin).toMatchObject({ host: "https://giga-site.test", email: "next@example.com", challengeId: "challenge_next" });
+    expect(recovered?.pendingLogin).toMatchObject({ host: "https://giga-site.test", email: "recover@example.com", challengeId: "challenge_recover" });
     expect(recovered?.sessionCookie).toBeUndefined();
   });
 
