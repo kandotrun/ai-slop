@@ -329,7 +329,12 @@ async function runLogin(argv: string[], io: CliIo): Promise<number> {
       return 2;
     }
     const body = requested.body as { challengeId: string; expiresAt?: unknown; email?: unknown };
-    const existing = await loadConfig();
+    let existing: GigaCliConfig | null = null;
+    try {
+      existing = await loadConfig();
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
     const pendingLogin = {
       host,
       email: typeof body.email === "string" ? body.email : email,

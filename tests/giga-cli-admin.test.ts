@@ -128,6 +128,17 @@ describe("giga admin CLI", () => {
     expect(afterVerify?.sessionCookie).toBe(nextCookie);
     expect(afterVerify?.user).toEqual({ email: "next@example.com" });
     expect(afterVerify?.pendingLogin).toBeUndefined();
+
+    // Corrupted config.json (SyntaxError) must not block recovering via a fresh login request
+    await writeFile(configPath(), "{not-valid-json", { mode: 0o600 });
+    const recoverCode = await runGigaCli(
+      ["login", "--email", "next@example.com", "--host", "https://giga-site.test"],
+      { stdout: () => undefined, stderr: () => undefined }
+    );
+    expect(recoverCode).toBe(0);
+    const recovered = await loadConfig();
+    expect(recovered?.pendingLogin).toMatchObject({ host: "https://giga-site.test", email: "next@example.com", challengeId: "challenge_next" });
+    expect(recovered?.sessionCookie).toBeUndefined();
   });
 
   it("extracts the session cookie when verify-code returns multiple Set-Cookie headers or rejects empty session cookies", async () => {
