@@ -89,6 +89,47 @@ describe("giga admin CLI", () => {
     expect(stderr.join("\n")).not.toContain(cookie);
   });
 
+  it("preserves an active session when requesting a new login code before verification completes", async () => {
+    roots.push(await tempConfigHome());
+    await writeSession("https://giga-site.test");
+    const nextCookie = `${sessionCookie()}Next`;
+    const calls = mockFetch((url) => {
+      if (url.endsWith("/api/auth/request-code")) {
+        return Response.json({ challengeId: "challenge_next", expiresAt: "2026-07-01T00:10:00.000Z", email: "next@example.com" });
+      }
+      if (url.endsWith("/api/me")) {
+        return Response.json({ user: { email: "kan@example.com" } });
+      }
+      return new Response(JSON.stringify({ user: { id: "u2", email: "next@example.com" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Set-Cookie": `${nextCookie}; Path=/; HttpOnly; SameSite=Lax; Secure` }
+      });
+    });
+
+    const requestCode = await runGigaCli(
+      ["login", "--email", "next@example.com", "--host", "https://giga-site.test"],
+      { stdout: () => undefined, stderr: () => undefined }
+    );
+    expect(requestCode).toBe(0);
+
+    const duringPending = await loadConfig();
+    expect(duringPending?.pendingLogin).toMatchObject({ host: "https://giga-site.test", email: "next@example.com", challengeId: "challenge_next" });
+    expect(duringPending?.sessionCookie).toBe(sessionCookie());
+    expect(duringPending?.host).toBe("https://giga-site.test");
+    expect(duringPending?.user).toEqual({ email: "kan@example.com" });
+
+    const meExitCode = await runGigaCli(["me", "--json"], { stdout: () => undefined, stderr: () => undefined });
+    expect(meExitCode).toBe(0);
+    expect(calls[1]?.init.headers).toMatchObject({ Cookie: sessionCookie() });
+
+    const verifyCode = await runGigaCli(["login", "--code", "654321"], { stdout: () => undefined, stderr: () => undefined });
+    expect(verifyCode).toBe(0);
+    const afterVerify = await loadConfig();
+    expect(afterVerify?.sessionCookie).toBe(nextCookie);
+    expect(afterVerify?.user).toEqual({ email: "next@example.com" });
+    expect(afterVerify?.pendingLogin).toBeUndefined();
+  });
+
   it("extracts the session cookie when verify-code returns multiple Set-Cookie headers or rejects empty session cookies", async () => {
     roots.push(await tempConfigHome());
     const multiCookie = `${sessionCookie()}Multi`;

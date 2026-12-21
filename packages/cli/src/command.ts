@@ -1,5 +1,5 @@
 import { buildPublishBundle } from "./bundle.js";
-import { clearConfig, loadConfig, saveConfig } from "./config.js";
+import { clearConfig, loadConfig, saveConfig, type GigaCliConfig } from "./config.js";
 
 export interface ParsedPublishArgs {
   ok: true;
@@ -329,15 +329,25 @@ async function runLogin(argv: string[], io: CliIo): Promise<number> {
       return 2;
     }
     const body = requested.body as { challengeId: string; expiresAt?: unknown; email?: unknown };
-    await saveConfig({
-      pendingLogin: {
-        host,
-        email: typeof body.email === "string" ? body.email : email,
-        challengeId: body.challengeId,
-        expiresAt: typeof body.expiresAt === "string" ? body.expiresAt : new Date(Date.now() + 10 * 60 * 1000).toISOString()
-      },
-      createdAt: new Date().toISOString()
-    });
+    const existing = await loadConfig();
+    const pendingLogin = {
+      host,
+      email: typeof body.email === "string" ? body.email : email,
+      challengeId: body.challengeId,
+      expiresAt: typeof body.expiresAt === "string" ? body.expiresAt : new Date(Date.now() + 10 * 60 * 1000).toISOString()
+    };
+    const nextConfig: GigaCliConfig = {
+      ...(existing?.host && existing?.sessionCookie
+        ? {
+            host: existing.host,
+            sessionCookie: existing.sessionCookie,
+            ...(existing.user !== undefined ? { user: existing.user } : {})
+          }
+        : {}),
+      pendingLogin,
+      createdAt: existing?.createdAt ?? new Date().toISOString()
+    };
+    await saveConfig(nextConfig);
     const sentEmail = typeof body.email === "string" ? body.email : email;
     io.stdout(`Login code sent to ${sentEmail}. Run 'giga login --code <code>'.`);
     return 0;
