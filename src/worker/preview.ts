@@ -110,8 +110,16 @@ async function hashOtpCode(challengeId: string, siteId: string, email: string, c
   return sha256Hex(`${challengeId}:${siteId}:${email}:${code}`);
 }
 
+function isActivePreviewSite(site: SiteRow): boolean {
+  return site.status === "active" && !site.deleted_at && !isExpired(site.expires_at);
+}
+
+function isSafeReturnPath(value: string): boolean {
+  return value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") && !/[\r\n\0]/.test(value);
+}
+
 function safeReturnTo(value: FormDataEntryValue | null): string {
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : "/";
+  return typeof value === "string" && isSafeReturnPath(value) ? value : "/";
 }
 
 function senderAddress(env: Env): string {
@@ -645,6 +653,9 @@ export async function handlePreviewRequest(request: Request, env: Env, ctx?: Pic
 }
 
 export async function handlePreviewPasswordAuth(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") {
+    return new Response("method not allowed", { status: 405, headers: { Allow: "POST" } });
+  }
   const url = new URL(request.url);
   const match = url.pathname.match(/^\/preview-auth\/([^/]+)$/);
   const siteId = match?.[1];
@@ -652,7 +663,7 @@ export async function handlePreviewPasswordAuth(request: Request, env: Env): Pro
     return new Response("not found", { status: 404 });
   }
   const site = await env.DB.prepare(`SELECT * FROM sites WHERE id = ? AND deleted_at IS NULL`).bind(siteId).first<SiteRow>();
-  if (!site) {
+  if (!site || !isActivePreviewSite(site) || site.auth_mode !== "password" || !isCanonicalPreviewHost(request, env, site)) {
     return new Response("not found", { status: 404 });
   }
 
@@ -668,6 +679,9 @@ export async function handlePreviewPasswordAuth(request: Request, env: Env): Pro
 }
 
 export async function handlePreviewEmailDomainAuth(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") {
+    return new Response("method not allowed", { status: 405, headers: { Allow: "POST" } });
+  }
   const url = new URL(request.url);
   const match = url.pathname.match(/^\/preview-email-auth\/([^/]+)$/);
   const siteId = match?.[1];
@@ -675,14 +689,7 @@ export async function handlePreviewEmailDomainAuth(request: Request, env: Env): 
     return new Response("not found", { status: 404 });
   }
   const site = await env.DB.prepare(`SELECT * FROM sites WHERE id = ? AND deleted_at IS NULL`).bind(siteId).first<SiteRow>();
-  if (!site) {
-    return new Response("not found", { status: 404 });
-  }
-
-  if (!isEmailAuthMode(site)) {
-    return new Response("not found", { status: 404 });
-  }
-  if (!isCanonicalPreviewHost(request, env, site)) {
+  if (!site || !isActivePreviewSite(site) || !isEmailAuthMode(site) || !isCanonicalPreviewHost(request, env, site)) {
     return new Response("not found", { status: 404 });
   }
 
@@ -755,7 +762,7 @@ async function verifyEmailOtpChallenge(
   )
     .bind(challengeId, site.id)
     .first<EmailOtpChallengeRow>();
-  const returnTo = challenge?.return_to && challenge.return_to.startsWith("/") ? challenge.return_to : fallbackReturnTo;
+  const returnTo = challenge?.return_to && isSafeReturnPath(challenge.return_to) ? challenge.return_to : fallbackReturnTo;
   if (!challenge) {
     await recordAccessEvent(env, request, site.id, returnTo, "auth_failed");
     return emailEntryPage(site, returnTo, "認証コードを再送してください。");

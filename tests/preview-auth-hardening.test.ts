@@ -1,0 +1,205 @@
+import { describe, expect, it } from "vitest";
+import { hashPassword } from "../src/worker/auth-hash";
+import { handlePreviewEmailDomainAuth, handlePreviewPasswordAuth } from "../src/worker/preview";
+
+interface SiteFixture {
+  id: string;
+  owner_user_id: string;
+  slug: string;
+  title: string;
+  status: string;
+  auth_mode: string;
+  password_hash: string | null;
+  allowed_email_domains: string | null;
+  allowed_emails: string | null;
+  expires_at: string | null;
+  current_revision_id: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  indexing_enabled: number;
+}
+
+function createPreviewAuthEnv(siteOverrides: Partial<SiteFixture> = {}) {
+  const site: SiteFixture = {
+    id: "site_pw",
+    owner_user_id: "owner_test",
+    slug: "secret-demo",
+    title: "Secret Demo",
+    status: "active",
+    auth_mode: "password",
+    password_hash: null,
+    allowed_email_domains: '["corp.example"]',
+    allowed_emails: '["member@corp.example"]',
+    expires_at: null,
+    current_revision_id: "rev_1",
+    created_at: "2026-06-19T00:00:00.000Z",
+    updated_at: "2026-06-19T00:00:00.000Z",
+    deleted_at: null,
+    indexing_enabled: 0,
+    ...siteOverrides
+  };
+  const createdSessions: unknown[][] = [];
+  const sentEmails: string[] = [];
+
+  const db = {
+    prepare(sql: string) {
+      let bound: unknown[] = [];
+      const statement = {
+        bind(...args: unknown[]) {
+          bound = args;
+          return statement;
+        },
+        async first<T = unknown>() {
+          if (sql.includes("FROM sites WHERE id")) {
+            return (bound[0] === site.id ? site : null) as T;
+          }
+          return null as T;
+        },
+        async run() {
+          if (sql.includes("INSERT INTO viewer_sessions")) {
+            createdSessions.push(bound);
+          }
+          return { success: true, meta: { changes: 1 } } as D1Result;
+        },
+        async all<T = unknown>() {
+          return { results: [] as T[], success: true, meta: { changes: 0 } } as D1Result<T>;
+        }
+      } as unknown as D1PreparedStatement;
+      return statement;
+    },
+    batch: async () => [],
+    exec: async () => ({ count: 0, duration: 0 })
+  } as unknown as D1Database;
+
+  const email = {
+    async send(message: EmailMessage) {
+      sentEmails.push((message as unknown as { text?: string }).text ?? "");
+      return { messageId: "msg_test" };
+    }
+  } as unknown as SendEmail;
+
+  const env = {
+    DB: db,
+    APP_HOST: "giga-site.com",
+    APP_BASE_PATH: "/app",
+    PREVIEW_HOST_SUFFIX: ".giga-site.com",
+    EMAIL_FROM: "no-reply@giga-site.com",
+    EMAIL: email,
+    SESSION_TTL_SECONDS: "86400"
+  } as unknown as Env;
+
+  return { env, createdSessions, sentEmails };
+}
+
+function passwordAuthRequest(hostname: string, body: URLSearchParams, method = "POST"): Request {
+  const init: RequestInit = { method };
+  if (method === "POST") {
+    init.body = body;
+    init.headers = { "Content-Type": "application/x-www-form-urlencoded" };
+  }
+  return new Request(`https://${hostname}/preview-auth/site_pw`, init);
+}
+
+function emailAuthRequest(hostname: string, body: URLSearchParams, method = "POST"): Request {
+  const init: RequestInit = { method };
+  if (method === "POST") {
+    init.body = body;
+    init.headers = { "Content-Type": "application/x-www-form-urlencoded" };
+  }
+  return new Request(`https://${hostname}/preview-email-auth/site_pw`, init);
+}
+
+describe("preview auth endpoint guards", () => {
+  it("rejects password auth from the admin host or another preview host without minting a session", async () => {
+    const passwordHash = await hashPassword("correct-horse-battery");
+    const { env, createdSessions } = createPreviewAuthEnv({ password_hash: passwordHash });
+
+    for (const host of ["giga-site.com", "attacker.giga-site.com"]) {
+      const response = await handlePreviewPasswordAuth(
+        passwordAuthRequest(host, new URLSearchParams({ password: "correct-horse-battery", returnTo: "/secret.html" })),
+        env
+      );
+      expect(response.status, host).toBe(404);
+      expect(response.headers.get("set-cookie"), host).toBeNull();
+    }
+    expect(createdSessions).toHaveLength(0);
+  });
+
+  it("rejects password auth when the site auth mode is not password", async () => {
+    const passwordHash = await hashPassword("correct-horse-battery");
+    const { env, createdSessions } = createPreviewAuthEnv({
+      auth_mode: "email_otp",
+      password_hash: passwordHash
+    });
+
+    const response = await handlePreviewPasswordAuth(
+      passwordAuthRequest("secret-demo.giga-site.com", new URLSearchParams({ password: "correct-horse-battery" })),
+      env
+    );
+    expect(response.status).toBe(404);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(createdSessions).toHaveLength(0);
+  });
+
+  it("rejects password auth and email OTP auth for disabled or expired sites", async () => {
+    const passwordHash = await hashPassword("correct-horse-battery");
+    const past = "2020-01-01T00:00:00.000Z";
+
+    for (const overrides of [
+      { status: "disabled", password_hash: passwordHash },
+      { expires_at: past, password_hash: passwordHash }
+    ]) {
+      const pwCase = createPreviewAuthEnv(overrides);
+      const pwRes = await handlePreviewPasswordAuth(
+        passwordAuthRequest("secret-demo.giga-site.com", new URLSearchParams({ password: "correct-horse-battery" })),
+        pwCase.env
+      );
+      expect(pwRes.status).toBe(404);
+      expect(pwCase.createdSessions).toHaveLength(0);
+
+      const emailCase = createPreviewAuthEnv({ ...overrides, auth_mode: "email_domain" });
+      const emailRes = await handlePreviewEmailDomainAuth(
+        emailAuthRequest("secret-demo.giga-site.com", new URLSearchParams({ email: "member@corp.example" })),
+        emailCase.env
+      );
+      expect(emailRes.status).toBe(404);
+      expect(emailCase.sentEmails).toHaveLength(0);
+    }
+  });
+
+  it("rejects non-POST methods on preview auth endpoints with 405", async () => {
+    const { env } = createPreviewAuthEnv();
+
+    const pwGet = await handlePreviewPasswordAuth(
+      passwordAuthRequest("secret-demo.giga-site.com", new URLSearchParams(), "GET"),
+      env
+    );
+    expect(pwGet.status).toBe(405);
+    expect(pwGet.headers.get("allow")).toBe("POST");
+
+    const emailGet = await handlePreviewEmailDomainAuth(
+      emailAuthRequest("secret-demo.giga-site.com", new URLSearchParams(), "GET"),
+      env
+    );
+    expect(emailGet.status).toBe(405);
+    expect(emailGet.headers.get("allow")).toBe("POST");
+  });
+
+  it("sanitizes backslash returnTo paths while allowing valid password auth on the canonical host", async () => {
+    const passwordHash = await hashPassword("correct-horse-battery");
+    const { env, createdSessions } = createPreviewAuthEnv({ password_hash: passwordHash });
+
+    const response = await handlePreviewPasswordAuth(
+      passwordAuthRequest(
+        "secret-demo.giga-site.com",
+        new URLSearchParams({ password: "correct-horse-battery", returnTo: "/\\evil.example/phish" })
+      ),
+      env
+    );
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/");
+    expect(response.headers.get("set-cookie")).toContain("ai_slop_preview_session=");
+    expect(createdSessions).toHaveLength(1);
+  });
+});
