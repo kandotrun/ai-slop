@@ -20,6 +20,19 @@ interface SiteFixture {
   indexing_enabled: number;
 }
 
+interface EmailOtpChallengeFixture {
+  id: string;
+  site_id: string;
+  email: string;
+  email_domain: string;
+  code_hash: string;
+  return_to: string;
+  attempts: number;
+  expires_at: string;
+  consumed_at: string | null;
+  created_at: string;
+}
+
 function createPreviewAuthEnv(siteOverrides: Partial<SiteFixture> = {}) {
   const site: SiteFixture = {
     id: "site_pw",
@@ -41,6 +54,7 @@ function createPreviewAuthEnv(siteOverrides: Partial<SiteFixture> = {}) {
   };
   const createdSessions: unknown[][] = [];
   const sentEmails: string[] = [];
+  const challenges = new Map<string, EmailOtpChallengeFixture>();
 
   const db = {
     prepare(sql: string) {
@@ -54,11 +68,36 @@ function createPreviewAuthEnv(siteOverrides: Partial<SiteFixture> = {}) {
           if (sql.includes("FROM sites WHERE id")) {
             return (bound[0] === site.id ? site : null) as T;
           }
+          if (sql.includes("FROM email_otp_challenges WHERE id")) {
+            const challenge = challenges.get(String(bound[0]));
+            return (challenge && challenge.site_id === String(bound[1]) ? challenge : null) as T;
+          }
           return null as T;
         },
         async run() {
           if (sql.includes("INSERT INTO viewer_sessions")) {
             createdSessions.push(bound);
+          }
+          if (sql.includes("INSERT INTO email_otp_challenges")) {
+            const id = String(bound[0]);
+            challenges.set(id, {
+              id,
+              site_id: String(bound[1]),
+              email: String(bound[2]),
+              email_domain: String(bound[3]),
+              code_hash: String(bound[4]),
+              return_to: String(bound[5]),
+              attempts: 0,
+              expires_at: String(bound[6]),
+              consumed_at: null,
+              created_at: String(bound[7])
+            });
+          }
+          if (sql.includes("UPDATE email_otp_challenges SET consumed_at")) {
+            const challenge = challenges.get(String(bound[1]));
+            if (challenge) {
+              challenge.consumed_at = String(bound[0]);
+            }
           }
           return { success: true, meta: { changes: 1 } } as D1Result;
         },
@@ -89,25 +128,25 @@ function createPreviewAuthEnv(siteOverrides: Partial<SiteFixture> = {}) {
     SESSION_TTL_SECONDS: "86400"
   } as unknown as Env;
 
-  return { env, createdSessions, sentEmails };
+  return { env, createdSessions, sentEmails, challenges };
 }
 
-function passwordAuthRequest(hostname: string, body: URLSearchParams, method = "POST"): Request {
+function passwordAuthRequest(hostname: string, body: URLSearchParams, method = "POST", protocol = "https"): Request {
   const init: RequestInit = { method };
   if (method === "POST") {
     init.body = body;
     init.headers = { "Content-Type": "application/x-www-form-urlencoded" };
   }
-  return new Request(`https://${hostname}/preview-auth/site_pw`, init);
+  return new Request(`${protocol}://${hostname}/preview-auth/site_pw`, init);
 }
 
-function emailAuthRequest(hostname: string, body: URLSearchParams, method = "POST"): Request {
+function emailAuthRequest(hostname: string, body: URLSearchParams, method = "POST", protocol = "https"): Request {
   const init: RequestInit = { method };
   if (method === "POST") {
     init.body = body;
     init.headers = { "Content-Type": "application/x-www-form-urlencoded" };
   }
-  return new Request(`https://${hostname}/preview-email-auth/site_pw`, init);
+  return new Request(`${protocol}://${hostname}/preview-email-auth/site_pw`, init);
 }
 
 describe("preview auth endpoint guards", () => {
@@ -186,20 +225,87 @@ describe("preview auth endpoint guards", () => {
     expect(emailGet.headers.get("allow")).toBe("POST");
   });
 
-  it("sanitizes backslash returnTo paths while allowing valid password auth on the canonical host", async () => {
+  it("sanitizes backslash and control-character returnTo paths in password and OTP auth", async () => {
     const passwordHash = await hashPassword("correct-horse-battery");
-    const { env, createdSessions } = createPreviewAuthEnv({ password_hash: passwordHash });
+    const pwCase = createPreviewAuthEnv({ password_hash: passwordHash });
 
-    const response = await handlePreviewPasswordAuth(
-      passwordAuthRequest(
+    for (const unsafeReturnTo of ["/\\evil.example/phish", "/\t/evil.example/phish", "/\x7f/evil.example/phish"]) {
+      const response = await handlePreviewPasswordAuth(
+        passwordAuthRequest(
+          "secret-demo.giga-site.com",
+          new URLSearchParams({ password: "correct-horse-battery", returnTo: unsafeReturnTo })
+        ),
+        pwCase.env
+      );
+      expect(response.status, unsafeReturnTo).toBe(303);
+      expect(response.headers.get("location"), unsafeReturnTo).toBe("/");
+      expect(response.headers.get("set-cookie"), unsafeReturnTo).toContain("ai_slop_preview_session=");
+    }
+    expect(pwCase.createdSessions).toHaveLength(3);
+
+    const otpCase = createPreviewAuthEnv({ auth_mode: "email_otp" });
+    const sendResponse = await handlePreviewEmailDomainAuth(
+      emailAuthRequest(
         "secret-demo.giga-site.com",
-        new URLSearchParams({ password: "correct-horse-battery", returnTo: "/\\evil.example/phish" })
+        new URLSearchParams({ email: "member@corp.example", returnTo: "/\t/evil.example/phish" })
       ),
-      env
+      otpCase.env
     );
-    expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/");
-    expect(response.headers.get("set-cookie")).toContain("ai_slop_preview_session=");
-    expect(createdSessions).toHaveLength(1);
+    expect(sendResponse.status).toBe(200);
+    const challenge = Array.from(otpCase.challenges.values())[0];
+    expect(challenge).toBeDefined();
+    expect(challenge?.return_to).toBe("/");
+
+    const codeMatch = otpCase.sentEmails[0]?.match(/認証コード: (\d{6})/);
+    expect(codeMatch?.[1]).toBeDefined();
+    if (challenge) {
+      challenge.return_to = "/\t/evil.example/phish";
+    }
+    const verifyResponse = await handlePreviewEmailDomainAuth(
+      emailAuthRequest(
+        "secret-demo.giga-site.com",
+        new URLSearchParams({
+          challengeId: challenge?.id ?? "",
+          code: codeMatch?.[1] ?? "",
+          returnTo: "/\t/evil.example/phish"
+        })
+      ),
+      otpCase.env
+    );
+    expect(verifyResponse.status).toBe(303);
+    expect(verifyResponse.headers.get("location")).toBe("/");
+    expect(verifyResponse.headers.get("set-cookie")).toContain("ai_slop_preview_session=");
+  });
+
+  it("allows localhost fallback preview auth when PREVIEW_HOST_SUFFIX starts with a dot", async () => {
+    const passwordHash = await hashPassword("correct-horse-battery");
+    const pwCase = createPreviewAuthEnv({ password_hash: passwordHash });
+
+    const pwRes = await handlePreviewPasswordAuth(
+      passwordAuthRequest(
+        "localhost:8797",
+        new URLSearchParams({ password: "correct-horse-battery", returnTo: "/preview/secret-demo/" }),
+        "POST",
+        "http"
+      ),
+      pwCase.env
+    );
+    expect(pwRes.status).toBe(303);
+    expect(pwRes.headers.get("location")).toBe("/preview/secret-demo/");
+    expect(pwRes.headers.get("set-cookie")).toContain("ai_slop_preview_session=");
+    expect(pwCase.createdSessions).toHaveLength(1);
+
+    const emailCase = createPreviewAuthEnv({ auth_mode: "email_domain" });
+    const emailRes = await handlePreviewEmailDomainAuth(
+      emailAuthRequest(
+        "127.0.0.1:8797",
+        new URLSearchParams({ email: "member@corp.example", returnTo: "/preview/secret-demo/" }),
+        "POST",
+        "http"
+      ),
+      emailCase.env
+    );
+    expect(emailRes.status).toBe(200);
+    expect(emailCase.sentEmails).toHaveLength(1);
   });
 });

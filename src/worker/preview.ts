@@ -1,7 +1,7 @@
 import { normalizeR2Path } from "../shared/security";
 import { isSearchIndexingEnabled, parseAllowedEmailDomains, parseAllowedEmails, type RevisionRow, type SiteRow } from "./db";
 import { verifyPassword } from "./auth-hash";
-import { extractLocalPreviewSlug, extractPreviewSlugFromHost, previewPathFromLocalRequest } from "./preview-routing";
+import { extractLocalPreviewSlug, extractPreviewSlugFromHost, isLocalPreviewFallbackHost, previewPathFromLocalRequest } from "./preview-routing";
 import {
   formSubmissionsPlanRequiredResponse,
   handleFormSubmissionRequest,
@@ -115,7 +115,7 @@ function isActivePreviewSite(site: SiteRow): boolean {
 }
 
 function isSafeReturnPath(value: string): boolean {
-  return value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") && !/[\r\n\0]/.test(value);
+  return value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") && !/[\x00-\x1f\x7f]/.test(value);
 }
 
 function safeReturnTo(value: FormDataEntryValue | null): string {
@@ -139,6 +139,9 @@ function isCanonicalPreviewHost(request: Request, env: Env, site: SiteRow): bool
     return true;
   }
   const url = new URL(request.url);
+  if (isLocalPreviewFallbackHost(url.hostname)) {
+    return true;
+  }
   return extractPreviewSlugFromHost(url.hostname, env.PREVIEW_HOST_SUFFIX) === site.slug;
 }
 
