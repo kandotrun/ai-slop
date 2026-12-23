@@ -118,6 +118,18 @@ function isSafeReturnPath(value: string): boolean {
   return value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") && !/[\x00-\x1f\x7f]/.test(value);
 }
 
+async function readAuthForm(request: Request): Promise<FormData | null> {
+  try {
+    return await request.formData();
+  } catch {
+    return null;
+  }
+}
+
+function badAuthFormResponse(): Response {
+  return new Response("bad request", { status: 400 });
+}
+
 function safeReturnTo(value: FormDataEntryValue | null): string {
   return typeof value === "string" && isSafeReturnPath(value) ? value : "/";
 }
@@ -670,7 +682,10 @@ export async function handlePreviewPasswordAuth(request: Request, env: Env): Pro
     return new Response("not found", { status: 404 });
   }
 
-  const form = await request.formData();
+  const form = await readAuthForm(request);
+  if (!form) {
+    return badAuthFormResponse();
+  }
   const password = form.get("password");
   const returnTo = safeReturnTo(form.get("returnTo"));
   if (typeof password !== "string" || !(await verifyPassword(password, site.password_hash))) {
@@ -696,7 +711,10 @@ export async function handlePreviewEmailDomainAuth(request: Request, env: Env): 
     return new Response("not found", { status: 404 });
   }
 
-  const form = await request.formData();
+  const form = await readAuthForm(request);
+  if (!form) {
+    return badAuthFormResponse();
+  }
   const returnTo = safeReturnTo(form.get("returnTo"));
   const challengeIdRaw = form.get("challengeId");
   const codeRaw = form.get("code");

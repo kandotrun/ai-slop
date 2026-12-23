@@ -308,4 +308,31 @@ describe("preview auth endpoint guards", () => {
     expect(emailRes.status).toBe(200);
     expect(emailCase.sentEmails).toHaveLength(1);
   });
+
+  it("answers 400 instead of throwing when the auth form body is not parseable form data", async () => {
+    const passwordHash = await hashPassword("correct-horse-battery");
+    const pwCase = createPreviewAuthEnv({ password_hash: passwordHash });
+    const emailCase = createPreviewAuthEnv({ auth_mode: "email_domain" });
+
+    for (const contentType of ["application/json", "text/plain", "multipart/form-data"]) {
+      const pwReq = new Request("https://secret-demo.giga-site.com/preview-auth/site_pw", {
+        method: "POST",
+        headers: { "Content-Type": contentType },
+        body: '{"password":"correct-horse-battery"}'
+      });
+      const pwRes = await handlePreviewPasswordAuth(pwReq, pwCase.env);
+      expect(pwRes.status, contentType).toBe(400);
+      expect(pwRes.headers.get("set-cookie"), contentType).toBeNull();
+
+      const emailReq = new Request("https://secret-demo.giga-site.com/preview-email-auth/site_pw", {
+        method: "POST",
+        headers: { "Content-Type": contentType },
+        body: '{"email":"member@corp.example"}'
+      });
+      const emailRes = await handlePreviewEmailDomainAuth(emailReq, emailCase.env);
+      expect(emailRes.status, contentType).toBe(400);
+    }
+    expect(pwCase.createdSessions).toHaveLength(0);
+    expect(emailCase.sentEmails).toHaveLength(0);
+  });
 });

@@ -428,6 +428,10 @@ describe("フォーム便 受信経路・契約", () => {
     const badType = await handlePreviewRequest(rawPost("hello", "text/plain"), env);
     expect(badType.status).toBe(415);
 
+    const badMultipart = await handlePreviewRequest(rawPost("not a multipart body", "multipart/form-data"), env);
+    expect(badMultipart.status).toBe(400);
+    expect(await badMultipart.json()).toEqual({ error: "invalid_form_submission_body" });
+
     const tooBig = await handlePreviewRequest(previewPost({ formKey: "contact", fields: [{ name: "a", value: "x".repeat(70_000) }] }), env);
     expect(tooBig.status).toBe(413);
   });

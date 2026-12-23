@@ -160,7 +160,12 @@ async function readSubmissionInput(request: Request): Promise<{ ok: true; input:
     }
   }
   if (contentType.includes("application/x-www-form-urlencoded") || contentType.includes("multipart/form-data")) {
-    const form = await request.formData();
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      return { ok: false, response: jsonError("invalid_form_submission_body", 400) };
+    }
     const fields: FormSubmissionField[] = [];
     const formKey = form.get("_giga_form") ?? form.get("formKey");
     for (const [name, value] of form.entries()) {
